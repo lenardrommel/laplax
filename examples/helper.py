@@ -1,3 +1,4 @@
+import math
 from contextlib import contextmanager
 
 import jax
@@ -210,3 +211,112 @@ def get_sinusoid_example(
     y_test = jnp.sin(X_test * sinus_factor) + noise
 
     return X_train, y_train, X_valid, y_valid, X_test, y_test
+
+
+class DictLoader:
+    """Wrap a (xb, yb) loader to yield {"input": xb, "target": yb} batches."""
+
+    def __init__(self, loader):
+        self.loader = loader
+
+    def __iter__(self):
+        for xb, yb in self.loader:
+            yield {"input": xb, "target": yb}
+
+
+def kernel_from_gpjax(x: jnp.ndarray, y: jnp.ndarray, kernel) -> jnp.ndarray:
+    """Evaluate a GPJax kernel and return a dense covariance matrix.
+
+    Args:
+        x: Inputs with shape (n, d) or (d,)
+        y: Inputs with shape (m, d) or (d,)
+        kernel: A GPJax kernel instance.
+
+    Returns:
+        Dense covariance matrix with shape (n, m).
+    """
+    return kernel.cross_covariance(jnp.atleast_2d(x), jnp.atleast_2d(y))
+
+
+def bce_logits_full_data_approx(
+    yb: jnp.ndarray, logits: jnp.ndarray, *, dataset_size: int
+) -> jnp.ndarray:
+    """Binary cross entropy from logits, scaled to approximate full-data NLL.
+
+    This matches the scaling convention used throughout the examples:
+    sum over batch, then scale by N / batch_size.
+
+    Args:
+        yb: Binary labels with shape (batch, 1) or (batch,)
+        logits: Logits with shape (batch, 1) or (batch,)
+        dataset_size: Total number of training samples N.
+
+    Returns:
+        Scalar NLL approximation.
+    """
+    yb = jnp.asarray(yb)
+    logits = jnp.asarray(logits)
+    batch_size = yb.shape[0]
+    per = jax.nn.softplus(logits) - yb * logits
+    return (dataset_size / batch_size) * jnp.sum(per)
+
+
+def sigmoid_gaussian_moment(mean: jnp.ndarray, var: jnp.ndarray) -> jnp.ndarray:
+    """Approximate E[sigmoid(Z)] for Z ~ N(mean, var).
+
+    Uses the common logistic-Gaussian moment approximation.
+
+    Args:
+        mean: Mean of logits.
+        var: Variance of logits (must be non-negative).
+
+    Returns:
+        Approximate Bernoulli probability.
+    """
+    return jax.nn.sigmoid(mean / jnp.sqrt(1.0 + (math.pi / 8.0) * var))
+
+
+def entropy_bernoulli(prob: jnp.ndarray) -> jnp.ndarray:
+    """Entropy of a Bernoulli distribution.
+
+    Args:
+        prob: Bernoulli probability.
+
+    Returns:
+        Entropy in nats.
+    """
+    prob = jnp.clip(prob, 1e-6, 1.0 - 1e-6)
+    return -(prob * jnp.log(prob) + (1.0 - prob) * jnp.log(1.0 - prob))
+
+
+def get_two_moons_example(
+    num_data: int = 300,
+    noise: float = 0.15,
+    seed: int = 0,
+) -> tuple[jnp.ndarray, jnp.ndarray, np.ndarray, np.ndarray]:
+    """Generate a sklearn-free two-moons dataset.
+
+    Args:
+        num_data: Number of samples.
+        noise: Additive Gaussian noise level.
+        seed: Random seed.
+
+    Returns:
+        Feature matrix as JAX array, labels as JAX array, and NumPy copies.
+    """
+    rng = np.random.default_rng(seed)
+    n1 = num_data // 2
+    n2 = num_data - n1
+    t1 = rng.uniform(0.0, np.pi, size=n1)
+    t2 = rng.uniform(0.0, np.pi, size=n2)
+    x1 = np.stack([np.cos(t1), np.sin(t1)], axis=1)
+    x2 = np.stack([1.0 - np.cos(t2), 0.5 - np.sin(t2)], axis=1)
+    X_np = np.concatenate([x1, x2], axis=0)
+    y_np = np.concatenate([np.zeros(n1), np.ones(n2)], axis=0)
+    X_np = X_np + noise * rng.normal(size=X_np.shape)
+    perm = rng.permutation(num_data)
+    X_np = X_np[perm]
+    y_np = y_np[perm]
+    X = jnp.asarray(X_np, dtype=jnp.float64)
+    y = jnp.asarray(y_np, dtype=jnp.float64).reshape(-1, 1)
+    return X, y, X_np, y_np

@@ -16,3 +16,9 @@ This module contains general-purpose adaptive operations. Its main feature is `p
 
 ## `tree.py`
 This module provides a comprehensive suite of utility functions for manipulating JAX PyTrees. It includes element-wise arithmetic and statistical operations, functions for creating structured PyTrees (e.g., of zeros, ones, or random numbers), utilities for linear algebra operations like matrix-vector products with PyTrees, and tools for creating basis vectors and identity-like structures within a PyTree format.
+
+## `context_points.py`
+This module provides a collection of context point generators for [FSP-Laplace](fsp.md).
+
+## `objective.py`
+This module provides the RKHS regularizer and training objectives used by [FSP-Laplace](fsp.md).
