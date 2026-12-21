@@ -23,6 +23,7 @@ def plot_regression_with_uncertainty(
     y_pred=None,
     y_std=None,
     title=None,
+    sinus_factor=1.0,
 ):
     """Plot regression data with optional prediction and uncertainty.
 
@@ -35,6 +36,7 @@ def plot_regression_with_uncertainty(
         y_pred: Prediction mean (shape: n_samples, 1), optional
         y_std: Prediction standard deviation (shape: n_samples, 1), optional
         title: Plot title, optional
+        sinus_factor: Multiplicative factor inside the ground-truth sine function.
 
     Returns:
         The figure.
@@ -101,7 +103,7 @@ def plot_regression_with_uncertainty(
     min_point = min(X_train_min, X_test_min)
     max_point = max(X_train_max, X_test_max)
     x_true = np.linspace(min_point, max_point, 1000).reshape(-1, 1)
-    y_true = np.sin(x_true)
+    y_true = np.sin(x_true * sinus_factor)
     plt.plot(x_true, y_true, color="black", linestyle="--", label="True function")
 
     # Add labels and title
@@ -356,6 +358,7 @@ def plot_sinusoid_task(
     y_pred=None,
     y_std=None,
     title=None,
+    sinus_factor=1.0,
 ):
     """Plot the training and test data for the sinusoid task with optional predictions.
 
@@ -368,6 +371,7 @@ def plot_sinusoid_task(
         y_pred: Prediction mean (shape: n_samples, 1), optional
         y_std: Prediction standard deviation (shape: n_samples, 1), optional
         title: Plot title, optional
+        sinus_factor: Multiplicative factor inside the ground-truth sine function.
 
     Returns:
         The matplotlib figure object
@@ -417,7 +421,7 @@ def plot_sinusoid_task(
 
     # Plot true function
     x_true = np.linspace(0, 8, 1000).reshape(-1, 1)
-    y_true = np.sin(x_true)
+    y_true = np.sin(x_true * sinus_factor)
     plt.plot(x_true, y_true, color="black", linestyle="--", label="True function")
 
     # Add labels and title
@@ -433,6 +437,77 @@ def plot_sinusoid_task(
     plt.grid(True, alpha=0.3)
 
     return plt.gcf()
+
+
+def plot_two_moons_fsp(
+    X_np,
+    y_np,
+    XX,
+    YY,
+    prob_grid,
+    entropy_grid,
+    *,
+    x_bounds,
+    y_bounds,
+    title_prob="FSP-Laplace probability",
+    title_entropy="FSP-Laplace predictive entropy",
+):
+    """Plot two-moons FSP results: probability and entropy.
+
+    Args:
+        X_np: Two-moons inputs as NumPy array.
+        y_np: Binary labels as NumPy array.
+        XX: Meshgrid X values.
+        YY: Meshgrid Y values.
+        prob_grid: Probability grid for class 1.
+        entropy_grid: Predictive entropy grid.
+        x_bounds: Tuple (xmin, xmax).
+        y_bounds: Tuple (ymin, ymax).
+        title_prob: Title for probability panel.
+        title_entropy: Title for entropy panel.
+
+    Returns:
+        The figure.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+
+    def scatter_data(ax):
+        ax.scatter(
+            X_np[y_np == 0, 0], X_np[y_np == 0, 1], s=18, alpha=0.9, label="class 0"
+        )
+        ax.scatter(
+            X_np[y_np == 1, 0], X_np[y_np == 1, 1], s=18, alpha=0.9, label="class 1"
+        )
+        ax.set_xlim(*x_bounds)
+        ax.set_ylim(*y_bounds)
+        ax.set_aspect("equal", "box")
+        ax.grid(True, alpha=0.25)
+
+    im0 = axes[0].imshow(
+        prob_grid,
+        origin="lower",
+        extent=[x_bounds[0], x_bounds[1], y_bounds[0], y_bounds[1]],
+        aspect="auto",
+    )
+    axes[0].contour(XX, YY, prob_grid, levels=[0.5], linewidths=2.0)
+    axes[0].set_title(title_prob)
+    scatter_data(axes[0])
+    fig.colorbar(im0, ax=axes[0], fraction=0.046)
+
+    im1 = axes[1].imshow(
+        entropy_grid,
+        origin="lower",
+        extent=[x_bounds[0], x_bounds[1], y_bounds[0], y_bounds[1]],
+        aspect="auto",
+    )
+    axes[1].contour(XX, YY, prob_grid, levels=[0.5], linewidths=2.0)
+    axes[1].set_title(title_entropy)
+    scatter_data(axes[1])
+    fig.colorbar(im1, ax=axes[1], fraction=0.046)
+
+    axes[0].legend(loc="upper right")
+    plt.tight_layout()
+    return fig
 
 
 def print_results(results_dict, title=None):

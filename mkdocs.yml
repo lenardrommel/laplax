@@ -36,14 +36,18 @@ nav:
     - Laplax on MNIST: _examples/0002_laplax_on_mnist.md
     - Laplax for active learning: _examples/0003_laplax_for_active_learning.md
     - Laplax for active classification learning: _examples/0004_laplax_for_active_classification_learning.md
+    - Laplax FSP-Laplace regression: _examples/0005_laplax_fsp_laplace_regression.md
+    - Laplax FSP-Laplace classification: _examples/0006_laplax_fsp_laplace_classification.md
   - API Reference:
     - Overview: api.md
     - Modules:
       - laplax.api: reference/main_api.md
       - laplax.curv:
         - Overview: reference/curv.md
+        - FSP-Laplace Guide: reference/fsp.md
         - laplax.curv.ggn: reference/curv/ggn.md
         - laplax.curv.fisher: reference/curv/fisher.md
+        - laplax.curv.fsp: reference/curv/fsp.md
         - laplax.curv.hessian: reference/curv/hessian.md
         - laplax.curv.full: reference/curv/full.md
         - laplax.curv.diagonal: reference/curv/diagonal.md
@@ -63,9 +67,11 @@ nav:
         - laplax.eval.utils: reference/eval/utils.md
       - laplax.util:
         - Overview: reference/util.md
+        - laplax.util.context_points: reference/util/context_points.md
         - laplax.util.flatten: reference/util/flatten.md
         - laplax.util.loader: reference/util/loader.md
         - laplax.util.mv: reference/util/mv.md
+        - laplax.util.objective: reference/util/objective.md
         - laplax.util.ops: reference/util/ops.md
         - laplax.util.tree: reference/util/tree.md
         - laplax.util.utils: reference/util/utils.md
