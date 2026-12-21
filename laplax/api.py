@@ -21,7 +21,10 @@ from loguru import logger
 
 # Laplax imports
 from laplax.curv.cov import Posterior, estimate_curvature, set_posterior_fn
-from laplax.curv.ggn import create_ggn_mv_without_data
+from laplax.curv.ggn import (
+    create_ggn_mv_fsp_without_data,
+    create_ggn_mv_without_data,
+)
 from laplax.enums import (
     CalibrationMethod,
     CalibrationObjective,
@@ -83,8 +86,9 @@ from laplax.types import (
 from laplax.util.loader import (
     DataLoaderMV,
     identity,
-    input_target_split,
+    is_data_loader,
     reduce_add,
+    validate_data_transform,
 )
 
 DEFAULT_KEY = jax.random.key(0)
@@ -119,38 +123,6 @@ def _check_if_none(*args: Any) -> bool:
     return any(x is None for x in args)
 
 
-def _validate_and_get_transform(batch: Data | Any) -> Callable[[Any], Data]:
-    """Return the transform that converts a single batch to (inputs, targets).
-
-    Args:
-        batch: Batch to validate and get transform for.
-
-    Returns:
-        Function that transforms a batch into (inputs, targets) format.
-
-    Raises:
-        ValueError: If batch is not a tuple/dict or misses required keys.
-    """
-    if isinstance(batch, (tuple, list)):
-        if len(batch) != 2:
-            msg = "Tuple batches must be `(input, target)` - received len != 2."
-            raise ValueError(msg)
-        return input_target_split
-
-    if isinstance(batch, dict):
-        if "input" not in batch or "target" not in batch:
-            msg = "Dict batches must contain keys `'input'` & `'target'`."
-            raise ValueError(msg)
-        return identity
-
-    msg = f"Unsupported batch type: {type(batch)}. Expect tuple or mapping."
-    raise ValueError(msg)
-
-
-def _is_data_loader(data: Data | tuple | Iterable):
-    return isinstance(data, Iterable) and not isinstance(data, (tuple, dict, list))
-
-
 def _maybe_wrap_loader_or_batch(
     mv_fn: Callable[..., Params],
     data: Data | Iterable,
@@ -170,7 +142,7 @@ def _maybe_wrap_loader_or_batch(
         Wrapped matrix-vector function.
     """
     transform = (
-        _validate_and_get_transform(next(iter(data)) if _is_data_loader(data) else data)
+        validate_data_transform(next(iter(data)) if is_data_loader(data) else data)
         if transform is None
         else transform
     )
@@ -396,15 +368,17 @@ def _make_mll_objective(
         JIT-compiled objective function.
     """
     return jax.jit(
-        lambda prior_args, batch: -marginal_log_likelihood(
-            curv_estimate=curv_estimate,
-            prior_arguments=prior_args,
-            data=batch,
-            model_fn=model_fn,
-            params=params,
-            loss_fn=loss_fn,
-            curv_type=curv_type,
-            vmap_over_data=vmap_over_data,
+        lambda prior_args, batch: (
+            -marginal_log_likelihood(
+                curv_estimate=curv_estimate,
+                prior_arguments=prior_args,
+                data=batch,
+                model_fn=model_fn,
+                params=params,
+                loss_fn=loss_fn,
+                curv_type=curv_type,
+                vmap_over_data=vmap_over_data,
+            )
         )
     )
 
@@ -512,14 +486,18 @@ def _resolve_metrics(
     if metrics == DefaultMetrics.CLASSIFICATION:
         return [
             apply_fns(
-                lambda map, **kwargs:  # noqa: ARG005
-                jnp.max(jax.nn.softmax(map, axis=-1), axis=-1),
-                lambda pred_act, **kwargs:  # noqa: ARG005
-                jnp.max(pred_act, axis=-1),
-                lambda map, target, **kwargs:  # noqa: ARG005
-                correctness(map, target) * 1,
-                lambda pred_mean, target, **kwargs:  # noqa: ARG005
-                correctness(pred_mean, target) * 1,
+                lambda map, **kwargs: (  # noqa: ARG005
+                    jnp.max(jax.nn.softmax(map, axis=-1), axis=-1)
+                ),
+                lambda pred_act, **kwargs: (  # noqa: ARG005
+                    jnp.max(pred_act, axis=-1)
+                ),
+                lambda map, target, **kwargs: (  # noqa: ARG005
+                    correctness(map, target) * 1
+                ),
+                lambda pred_mean, target, **kwargs: (  # noqa: ARG005
+                    correctness(pred_mean, target) * 1
+                ),
                 names=[
                     "confidences_map",
                     "confidences_pred",
@@ -565,6 +543,7 @@ def GGN(
     vmap_over_data: bool = True,
     verbose_logging: bool = True,
     transform: Callable | None = None,
+    fsp: bool = False,
 ) -> Callable[[Params], Params]:
     """Create a GGN matrix-vector product function.
 
@@ -577,6 +556,7 @@ def GGN(
         vmap_over_data: Whether model expects batch dimension.
         verbose_logging: Whether to enable verbose logging.
         transform: Transform to apply to data.
+        fsp: Whether to use Function Space Prior (FSP) formulation.
 
     Returns:
         GGN matrix-vector product function.
@@ -584,13 +564,24 @@ def GGN(
     Raises:
         ValueError: If input/output shapes don't match.
     """
-    ggn_mv = create_ggn_mv_without_data(  # type: ignore[call-arg]
-        model_fn=model_fn,
-        params=params,
-        loss_fn=loss_fn,
-        factor=factor,
-        vmap_over_data=vmap_over_data,
-    )
+    if fsp:
+        # FSP GGN
+        ggn_mv = create_ggn_mv_fsp_without_data(
+            model_fn=model_fn,
+            params=params,
+            loss_fn=loss_fn,
+            factor=factor,
+            vmap_over_data=vmap_over_data,
+        )
+    else:
+        # Standard GGN
+        ggn_mv = create_ggn_mv_without_data(  # type: ignore[call-arg]
+            model_fn=model_fn,
+            params=params,
+            loss_fn=loss_fn,
+            factor=factor,
+            vmap_over_data=vmap_over_data,
+        )
 
     mv_bound = _maybe_wrap_loader_or_batch(
         ggn_mv,
@@ -823,7 +814,7 @@ def calibration(
         patience = calibration_kwargs.get("patience")
 
         # Transform calibration batch to {"input": ..., "target": ...}
-        data = _validate_and_get_transform(data)(data)
+        data = validate_data_transform(data)(data)
 
         logger.debug(
             "Starting calibration with objective {} on grid [{}, {}] ({} pts, pat={})",
@@ -850,7 +841,7 @@ def calibration(
         prior_args = {"prior_prec": prior_prec}
 
     elif calibration_method in calibration_options:
-        data = _validate_and_get_transform(data)(data)
+        data = validate_data_transform(data)(data)
 
         if objective_jit:
             objective_fn = jax.jit(objective_fn)
@@ -952,12 +943,10 @@ def evaluation(
         prob_predictive = jax.jit(prob_predictive)
 
     # Evaluate
-    is_data_loader = _is_data_loader(data)
-    transform = _validate_and_get_transform(
-        next(iter(data)) if is_data_loader else data
-    )
+    has_data_loader = is_data_loader(data)
+    transform = validate_data_transform(next(iter(data)) if has_data_loader else data)
 
-    if is_data_loader:
+    if has_data_loader:
         results = evaluate_metrics_on_generator(
             pred_fn=prob_predictive,
             data_generator=cast("Iterator[Data]", data),
